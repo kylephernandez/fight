@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tile Battle QR Calculator (V1)</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin: 16px; line-height: 1.25; }
+    h1 { margin: 0 0 10px; }
+    .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 900px) { .grid { grid-template-columns: 1fr 1fr; } }
+    .card { border: 1px solid #ddd; border-radius: 12px; padding: 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .row > * { margin: 4px 0; }
+    button { padding: 8px 10px; border-radius: 10px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
+    button.primary { border-color: #888; }
+    button.danger { border-color: #c33; }
+    select, input, textarea { padding: 8px; border-radius: 10px; border: 1px solid #ccc; }
+    textarea { width: 100%; min-height: 70px; }
+    .small { color: #666; font-size: 0.9em; }
+    .pill { display: inline-block; padding: 4px 8px; border: 1px solid #eee; border-radius: 999px; background: #fafafa; }
+    .list { max-height: 160px; overflow: auto; border: 1px solid #eee; border-radius: 10px; padding: 8px; background: #fcfcfc; }
+    .list div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #eee; }
+    .list div:last-child { border-bottom: none; }
+    .result { font-size: 1.05em; }
+    .good { color: #0a7; font-weight: 600; }
+    .bad { color: #c33; font-weight: 700; }
+    .scanner { margin-top: 8px; }
+    .scanner > div { border-radius: 12px; overflow: hidden; }
+    code { background: #f6f6f6; padding: 2px 6px; border-radius: 8px; }
+  </style>
+  <!-- QR Scanner library -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.10/html5-qrcode.min.js"></script>
+</head>
+
+<body>
+  <h1>Tile Battle QR Calculator (V1)</h1>
+  <div class="small">
+    Scan each tile’s QR. Each QR should contain JSON like <code>{"id":"ARM","atk":2,"hp":1}</code>.
+    Choose mode: <span class="pill">Mega = ♥×2</span> or <span class="pill">Army = ⚔×2</span>.
+  </div>
+
+  <div class="grid">
+    <!-- Player A -->
+    <div class="card" id="playerA">
+      <h2>Player A</h2>
+      <div class="row">
+        <label>Mode:
+          <select id="modeA">
+            <option value="MEGA">MEGA (♥×2)</option>
+            <option value="ARMY">ARMY (⚔×2)</option>
+          </select>
+        </label>
+        <button class="primary" id="startA">Start Scanner</button>
+        <button class="danger" id="stopA">Stop</button>
+        <button id="clearA">Clear</button>
+      </div>
+
+      <div class="small">Manual paste (optional): paste QR JSON here and click “Add”.</div>
+      <div class="row">
+        <input id="manualA" style="flex:1; min-width: 260px;" placeholder='{"id":"ARM","atk":2,"hp":1}' />
+        <button id="addManualA">Add</button>
+      </div>
+
+      <div class="scanner">
+        <div id="readerA"></div>
+      </div>
+
+      <h3>Scanned Tiles</h3>
+      <div class="list" id="listA"></div>
+
+      <h3>Totals</h3>
+      <div class="result" id="totalsA"></div>
+    </div>
+
+    <!-- Player B -->
+    <div class="card" id="playerB">
+      <h2>Player B</h2>
+      <div class="row">
+        <label>Mode:
+          <select id="modeB">
+            <option value="MEGA">MEGA (♥×2)</option>
+            <option value="ARMY">ARMY (⚔×2)</option>
+          </select>
+        </label>
+        <button class="primary" id="startB">Start Scanner</button>
+        <button class="danger" id="stopB">Stop</button>
+        <button id="clearB">Clear</button>
+      </div>
+
+      <div class="small">Manual paste (optional): paste QR JSON here and click “Add”.</div>
+      <div class="row">
+        <input id="manualB" style="flex:1; min-width: 260px;" placeholder='{"id":"HEAD","atk":4,"hp":1}' />
+        <button id="addManualB">Add</button>
+      </div>
+
+      <div class="scanner">
+        <div id="readerB"></div>
+      </div>
+
+      <h3>Scanned Tiles</h3>
+      <div class="list" id="listB"></div>
+
+      <h3>Totals</h3>
+      <div class="result" id="totalsB"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top: 12px;">
+    <h2>Combat Result</h2>
+    <div class="small">
+      Remaining HP = (Your Final ♥) − (Opponent Final ⚔).  
+      If remaining ≤ 0 → <span class="bad">Broken</span>. If > 0 → <span class="good">Survives</span>.
+    </div>
+    <div class="result" id="combat"></div>
+  </div>
+
+<script>
+  // --- Helpers ---
+  function safeParseTile(raw) {
+    // Accept JSON or "ARM,2,1" fallback
+    raw = (raw || "").trim();
+    if (!raw) throw new Error("Empty scan.");
+    if (raw.startsWith("{")) {
+      const obj = JSON.parse(raw);
+      if (!obj.id || obj.atk == null || obj.hp == null) throw new Error("JSON missing id/atk/hp.");
+      return { id: String(obj.id), atk: Number(obj.atk), hp: Number(obj.hp), raw };
+    } else if (raw.includes(",")) {
+      const [id, atk, hp] = raw.split(",").map(s => s.trim());
+      if (!id || atk == null || hp == null) throw new Error("CSV should be id,atk,hp");
+      return { id: String(id), atk: Number(atk), hp: Number(hp), raw };
+    }
+    throw new Error("Unrecognized format. Use JSON like {\"id\":\"ARM\",\"atk\":2,\"hp\":1}.");
+  }
+
+  function computeTotals(tiles, mode) {
+    const baseAtk = tiles.reduce((s,t)=>s + (Number.isFinite(t.atk)? t.atk : 0), 0);
+    const baseHp  = tiles.reduce((s,t)=>s + (Number.isFinite(t.hp) ? t.hp  : 0), 0);
+    const finalAtk = (mode === "ARMY") ? baseAtk * 2 : baseAtk;
+    const finalHp  = (mode === "MEGA") ? baseHp  * 2 : baseHp;
+    return { baseAtk, baseHp, finalAtk, finalHp };
+  }
+
+  function renderList(el, tiles) {
+    if (tiles.length === 0) {
+      el.innerHTML = '<div class="small">No tiles yet.</div>';
+      return;
+    }
+    el.innerHTML = tiles.map((t, i) => `
+      <div>
+        <span>#${i+1} <strong>${t.id}</strong> — ⚔${t.atk} ♥${t.hp}</span>
+        <button data-remove="${i}" class="danger">Remove</button>
+      </div>
+    `).join("");
+  }
+
+  function renderTotals(el, totals) {
+    el.innerHTML = `
+      <div>Base: ⚔ <strong>${totals.baseAtk}</strong> &nbsp;&nbsp; ♥ <strong>${totals.baseHp}</strong></div>
+      <div>Final: ⚔ <strong>${totals.finalAtk}</strong> &nbsp;&nbsp; ♥ <strong>${totals.finalHp}</strong></div>
+    `;
+  }
+
+  function renderCombat(out, A, B) {
+    const remA = A.finalHp - B.finalAtk;
+    const remB = B.finalHp - A.finalAtk;
+
+    const statusA = remA > 0 ? `<span class="good">Survives (${remA} ♥ left)</span>` : `<span class="bad">Broken (${remA} ♥)</span>`;
+    const statusB = remB > 0 ? `<span class="good">Survives (${remB} ♥ left)</span>` : `<span class="bad">Broken (${remB} ♥)</span>`;
+
+    let winner = "—";
+    if (remA > 0 && remB <= 0) winner = "<strong>Player A wins the phase</strong>";
+    else if (remB > 0 && remA <= 0) winner = "<strong>Player B wins the phase</strong>";
+    else if (remA > 0 && remB > 0) winner = "<strong>Both survive</strong>";
+    else winner = "<strong>Double break (tie)</strong>";
+
+    out.innerHTML = `
+      <div>Player A: ${statusA}</div>
+      <div>Player B: ${statusB}</div>
+      <div style="margin-top:6px;">${winner}</div>
+    `;
+  }
+
+  // --- State ---
+  const state = {
+    A: { tiles: [], modeEl: document.getElementById("modeA"), listEl: document.getElementById("listA"), totalsEl: document.getElementById("totalsA"), readerId: "readerA", scanner: null },
+    B: { tiles: [], modeEl: document.getElementById("modeB"), listEl: document.getElementById("listB"), totalsEl: document.getElementById("totalsB"), readerId: "readerB", scanner: null },
+    combatEl: document.getElementById("combat")
+  };
+
+  function updateAll() {
+    const modeA = state.A.modeEl.value;
+    const modeB = state.B.modeEl.value;
+    const totalsA = computeTotals(state.A.tiles, modeA);
+    const totalsB = computeTotals(state.B.tiles, modeB);
+
+    renderList(state.A.listEl, state.A.tiles);
+    renderList(state.B.listEl, state.B.tiles);
+    renderTotals(state.A.totalsEl, totalsA);
+    renderTotals(state.B.totalsEl, totalsB);
+    renderCombat(state.combatEl, totalsA, totalsB);
+
+    // Hook remove buttons
+    for (const playerKey of ["A","B"]) {
+      const listEl = state[playerKey].listEl;
+      listEl.querySelectorAll("button[data-remove]").forEach(btn => {
+        btn.onclick = () => {
+          const idx = Number(btn.getAttribute("data-remove"));
+          state[playerKey].tiles.splice(idx, 1);
+          updateAll();
+        };
+      });
+    }
+  }
+
+  function addTile(playerKey, raw) {
+    try {
+      const tile = safeParseTile(raw);
+      if (!Number.isFinite(tile.atk) || !Number.isFinite(tile.hp)) throw new Error("atk/hp must be numbers.");
+      state[playerKey].tiles.push(tile);
+      updateAll();
+    } catch (e) {
+      alert(`Could not add tile: ${e.message}`);
+    }
+  }
+
+  async function startScanner(playerKey) {
+    const p = state[playerKey];
+    if (p.scanner) return;
+
+    const config = { fps: 10, qrbox: { width: 220, height: 220 } };
+    const scanner = new Html5Qrcode(p.readerId);
+    p.scanner = scanner;
+
+    try {
+      await scanner.start(
+        { facingMode: "environment" },
+        config,
+        (decodedText) => {
+          // Avoid multiple rapid reads of same QR: simple debounce by last value
+          if (p._lastDecoded === decodedText) return;
+          p._lastDecoded = decodedText;
+          addTile(playerKey, decodedText);
+          setTimeout(()=>{ p._lastDecoded = null; }, 700);
+        },
+        (err) => { /* ignore scan errors */ }
+      );
+    } catch (e) {
+      p.scanner = null;
+      alert(`Camera/scanner failed to start: ${e.message}\n\nTip: try running via http://localhost (python -m http.server 8000).`);
+    }
+  }
+
+  async function stopScanner(playerKey) {
+    const p = state[playerKey];
+    if (!p.scanner) return;
+    try {
+      await p.scanner.stop();
+      await p.scanner.clear();
+    } catch (e) {}
+    p.scanner = null;
+  }
+
+  // --- Wire UI ---
+  document.getElementById("startA").onclick = () => startScanner("A");
+  document.getElementById("stopA").onclick  = () => stopScanner("A");
+  document.getElementById("clearA").onclick = () => { state.A.tiles = []; updateAll(); };
+
+  document.getElementById("startB").onclick = () => startScanner("B");
+  document.getElementById("stopB").onclick  = () => stopScanner("B");
+  document.getElementById("clearB").onclick = () => { state.B.tiles = []; updateAll(); };
+
+  document.getElementById("addManualA").onclick = () => {
+    addTile("A", document.getElementById("manualA").value);
+    document.getElementById("manualA").value = "";
+  };
+  document.getElementById("addManualB").onclick = () => {
+    addTile("B", document.getElementById("manualB").value);
+    document.getElementById("manualB").value = "";
+  };
+
+  state.A.modeEl.onchange = updateAll;
+  state.B.modeEl.onchange = updateAll;
+
+  updateAll();
+</script>
+</body>
+</html>
